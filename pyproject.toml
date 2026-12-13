@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "etsy-listing-doctor"
+version = "1.0.0"
+description = "Offline auditor for an Etsy listings CSV download: unused tag slots, tags over 20 characters, duplicate tags, titles and SKUs, thin titles and descriptions, missing photos, materials and SKUs, copy-pasted tag sets and sold-out active listings"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[project.scripts]
+etsy-listing-doctor = "etsy_listing_doctor:main_entry"
+
+[tool.setuptools]
+py-modules = ["etsy_listing_doctor"]
