@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Etsy Listing Doctor - AamirTechs</title>
+<style>
+:root{--navy:#0b1f3a;--gold:#d4a72c;--bg:#f6f8fb;--ink:#1c2733;--muted:#5b6b7c;--line:#d9e1ea}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:28px 20px;border-bottom:4px solid var(--gold)}
+header .wrap{max-width:880px;margin:0 auto}
+header h1{margin:0 0 6px;font-size:1.6rem}
+header p{margin:0;color:#c8d4e4}
+main{max-width:880px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(11,31,58,.08)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.card>label:first-child{margin-top:0}
+textarea{width:100%;min-height:180px;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+input[type=text],input[type=number],select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:.95rem;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+.grid label{margin:0 0 6px}
+.checks{display:flex;flex-wrap:wrap;gap:16px;margin-top:10px}
+.checks label{margin:0;font-weight:400}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.alt{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+button.gold{background:var(--gold);color:#0b1f3a;font-weight:600}
+pre{background:#0b1f3a;color:#eef3f9;border-radius:8px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;min-height:60px;font-size:.85rem}
+footer{max-width:880px;margin:0 auto 32px;padding:0 20px;color:var(--muted);font-size:.9rem}
+footer a{color:var(--navy)}
+.hint{color:var(--muted);font-size:.85rem;margin-top:6px;font-weight:400}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>Etsy Listing Doctor</h1><p>Audit an Etsy listings CSV download offline: unused tag slots, tags over 20 characters, thin titles and descriptions, missing photos, SKUs and materials, duplicate titles and copy-pasted tag sets.</p></div></header>
+<main><div class="card">
+<label for="file">Input CSV file</label>
+<input type="file" id="file" accept=".csv,text/csv">
+<label for="input">Or paste the Etsy listings CSV</label>
+<textarea id="input" spellcheck="false" placeholder="Paste an EtsyListingsDownload.csv here, or load the sample."></textarea>
+<label>Options</label>
+<div class="grid">
+<div><label for="opt-format">Output <span class="hint">(--format)</span></label><select id="opt-format"><option value="text">Text</option><option value="json">JSON</option><option value="csv">CSV</option></select></div>
+<div><label for="opt-min-tags">Min tags <span class="hint">(--min-tags)</span></label><input type="number" id="opt-min-tags" step="1" value="13"></div>
+<div><label for="opt-min-images">Min images <span class="hint">(--min-images)</span></label><input type="number" id="opt-min-images" step="1" value="3"></div>
+<div><label for="opt-min-title">Min title <span class="hint">(--min-title)</span></label><input type="number" id="opt-min-title" step="1" value="40"></div>
+<div><label for="opt-min-description">Min description <span class="hint">(--min-description)</span></label><input type="number" id="opt-min-description" step="1" value="200"></div>
+<div><label for="opt-low-stock">Low stock <span class="hint">(--low-stock)</span></label><input type="number" id="opt-low-stock" step="1" value="1"></div>
+<div><label for="opt-copy-tag-min">Copy tag min <span class="hint">(--copy-tag-min)</span></label><input type="number" id="opt-copy-tag-min" step="1" value="3"></div>
+<div><label for="opt-max">Max examples <span class="hint">(--max-examples)</span></label><input type="number" id="opt-max" step="1" value="3"></div>
+</div>
+<div class="checks">
+<label><input type="checkbox" id="opt-verbose"> Verbose</label>
+</div>
+<div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button></div>
+<label for="out">Report</label>
+<pre id="out">Your report will appear here.</pre>
+</div></main>
+<footer>
+<p>Built by AamirTechs. <a href="https://aamirtechs.github.io/">All tools</a> | <a href="https://github.com/aamirtechs/etsy-listing-doctor">Source</a></p>
+<p>Privacy: this tool runs 100% in your browser, nothing is uploaded.</p>
+</footer>
+<script id="core">
+// Pure logic port of etsy_listing_doctor.py. No DOM access in this block.
+var PY_WS_CLASS = "\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var PY_STRIP_RE = new RegExp("^[" + PY_WS_CLASS + "]+|[" + PY_WS_CLASS + "]+$", "g");
+var PY_SPACE_RE = new RegExp("[" + PY_WS_CLASS + "]");
+var PY_SPLIT_RE = new RegExp("[" + PY_WS_CLASS + "]+");
+function pyStrip(s) { return String(s).replace(PY_STRIP_RE, ""); }
+function cpLen(s) { return Array.from(String(s)).length; }
+function truncCp(s, n) { return Array.from(String(s)).slice(0, n).join(""); }
+function padRightCp(s, w) { s = String(s); var n = cpLen(s); while (n < w) { s += " "; n++; } return s; }
+function padLeftCp(s, w) { s = String(s); var n = cpLen(s); while (n < w) { s = " " + s; n++; } return s; }
+function cmpPyStr(a, b) {
+  var aa = Array.from(String(a)), bb = Array.from(String(b));
+  var n = Math.min(aa.length, bb.length);
+  for (var i = 0; i < n; i++) {
+    var ca = aa[i].codePointAt(0), cb = bb[i].codePointAt(0);
+    if (ca !== cb) return ca < cb ? -1 : 1;
+  }
+  return aa.length === bb.length ? 0 : (aa.length < bb.length ? -1 : 1);
+}
+var NON_PRINTABLE_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Zs}]/u;
+function hexPad(cp, w) { var h = cp.toString(16); while (h.length < w) h = "0" + h; return h; }
+function pyRepr(s) {
+  s = String(s);
+  var quote = "'";
+  if (s.indexOf("'") >= 0 && s.indexOf('"') < 0) quote = '"';
+  var out = quote;
+  for (const ch of s) {
+    var cp = ch.codePointAt(0);
+    if (ch === quote || ch === "\\") out += "\\" + ch;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (cp === 0x20 || !NON_PRINTABLE_RE.test(ch)) out += ch;
+    else if (cp < 0x100) out += "\\x" + hexPad(cp, 2);
+    else if (cp < 0x10000) out += "\\u" + hexPad(cp, 4);
+    else out += "\\U" + hexPad(cp, 8);
+  }
+  return out + quote;
+}
+// CSV parsing with CPython csv module semantics for a given delimiter.
+function parseCsvRows(text, delim) {
+  var rows = [], row = [], field = "";
+  var state = 0, skipLF = false, touched = false;
+  function endField() { row.push(field); field = ""; }
+  function endRow() {
+    if (!touched && row.length === 0 && field === "") rows.push([]);
+    else { endField(); rows.push(row); }
+    row = []; touched = false;
+  }
+  for (var i = 0; i < text.length; i++) {
+    var ch = text[i];
+    if (skipLF) { skipLF = false; if (ch === "\n") continue; }
+    if (state === 2) {
+      if (ch === '"') state = 3; else field += ch;
+      continue;
+    }
+    if (state === 3) {
+      if (ch === '"') { field += '"'; state = 2; continue; }
+      state = 1;
+    }
+    if (ch === delim) { endField(); state = 0; touched = true; continue; }
+    if (ch === "\r") {
+      // CPython csv: a bare CR outside quotes is only a row end at
+      // EOF or before LF; anything else is a parse error.
+      if (i + 1 < text.length && text[i + 1] !== "\n") {
+        throw new Error("new-line character seen in unquoted field - " +
+          "do you need to open the file with newline=''?");
+      }
+      endRow(); state = 0; skipLF = true;
+      continue;
+    }
+    if (ch === "\n") {
+      endRow(); state = 0;
+      continue;
+    }
+    if (state === 0 && ch === '"') { state = 2; touched = true; continue; }
+    field += ch; state = 1; touched = true;
+  }
+  if (state !== 0 || row.length > 0 || field !== "") endRow();
+  return rows;
+}
+function pyJsonEscape(s) {
+  var out = '"';
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), ch = s[i];
+    if (ch === '"') out += '\\"';
+    else if (ch === "\\") out += "\\\\";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
+    else if (c < 0x20 || c > 0x7e) {
+      var hex = c.toString(16);
+      while (hex.length < 4) hex = "0" + hex;
+      out += "\\u" + hex;
+    } else out += ch;
+  }
+  return out + '"';
+}
+function pyJson(value, ind) {
+  var pad = " ".repeat(ind), pad2 = " ".repeat(ind + 2);
+  if (value === null || value === undefined) return "null";
+  if (value === true) return "true";
+  if (value === false) return "false";
+  if (typeof value === "bigint") return value.toString();
+  if (value && value.__raw !== undefined) return value.__raw;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return pyJsonEscape(value);
+  if (Array.isArray(value)) {
+    if (!value.length) return "[]";
+    return "[\n" + value.map(function (item) {
+      return pad2 + pyJson(item, ind + 2);
+    }).join(",\n") + "\n" + pad + "]";
+  }
+  var keys = Object.keys(value);
+  if (!keys.length) return "{}";
+  return "{\n" + keys.map(function (k) {
+    return pad2 + pyJsonEscape(k) + ": " + pyJson(value[k], ind + 2);
+  }).join(",\n") + "\n" + pad + "}";
+}
+// Unicode decimal digit blocks: [first code point, value of first].
+var ND_BLOCKS = [[48, 0], [1632, 0], [1776, 0], [1984, 0], [2406, 0], [2534, 0], [2662, 0], [2790, 0], [2918, 0], [3046, 0], [3174, 0], [3302, 0], [3430, 0], [3558, 0], [3664, 0], [3792, 0], [3872, 0], [4160, 0], [4240, 0], [6112, 0], [6160, 0], [6470, 0], [6608, 0], [6784, 0], [6800, 0], [6992, 0], [7088, 0], [7232, 0], [7248, 0], [42528, 0], [43216, 0], [43264, 0], [43472, 0], [43504, 0], [43600, 0], [44016, 0], [65296, 0], [66720, 0], [68912, 0], [69734, 0], [69872, 0], [69942, 0], [70096, 0], [70384, 0], [70736, 0], [70864, 0], [71248, 0], [71360, 0], [71472, 0], [71904, 0], [72016, 0], [72784, 0], [73040, 0], [73120, 0], [73552, 0], [92768, 0], [92864, 0], [93008, 0], [120782, 0], [120792, 0], [120802, 0], [120812, 0], [120822, 0], [123200, 0], [123632, 0], [124144, 0], [125264, 0], [130032, 0]];
+function digitValue(ch) {
+  var cp = ch.codePointAt(0);
+  for (var i = 0; i < ND_BLOCKS.length; i++) {
+    if (cp >= ND_BLOCKS[i][0] && cp < ND_BLOCKS[i][0] + 10) return cp - ND_BLOCKS[i][0];
+  }
+  return null;
+}
+function normalizeDigitsWs(s) {
+  var out = "";
+  for (const ch of String(s)) {
+    var v = digitValue(ch);
+    if (v !== null) out += String(v);
+    else if (PY_SPACE_RE.test(ch)) out += " ";
+    else out += ch;
+  }
+  return out;
+}
+// Decimal subset: {neg, coeff: BigInt, exp}
+function parseDecimal(text) {
+  var t = normalizeDigitsWs(text);
+  var m = /^([+-]?)(?:(\d(?:_?\d)*)(?:\.(\d(?:_?\d)*)?)?|\.(\d(?:_?\d)*))(?:[eE]([+-]?\d(?:_?\d)*))?$/.exec(t);
+  if (!m) return null;
+  var intPart = (m[2] || "").replace(/_/g, "");
+  var fracPart = (m[3] !== undefined ? m[3] : (m[4] || "")).replace(/_/g, "");
+  var coeffStr = (intPart + fracPart).replace(/^0+(?=\d)/, "");
+  var exp = (m[5] ? parseInt(m[5].replace(/_/g, ""), 10) : 0) - fracPart.length;
+  return { neg: m[1] === "-", coeff: BigInt(coeffStr === "" ? "0" : coeffStr), exp: exp };
+}
+function decIsZero(d) { return d.coeff === 0n; }
+function decAdjusted(d) {
+  if (decIsZero(d)) return d.exp;
+  return d.exp + d.coeff.toString().length - 1;
+}
+function decCmp(a, b) {
+  var sa = decIsZero(a) ? 0 : (a.neg ? -1 : 1);
+  var sb = decIsZero(b) ? 0 : (b.neg ? -1 : 1);
+  if (sa !== sb) return sa < sb ? -1 : 1;
+  if (sa === 0) return 0;
+  var aa = decAdjusted(a), ab = decAdjusted(b);
+  var cmp;
+  if (aa !== ab) cmp = aa < ab ? -1 : 1;
+  else {
+    var ca = a.coeff.toString(), cb = b.coeff.toString();
+    var n = Math.max(ca.length, cb.length);
+    ca = ca.padEnd(n, "0"); cb = cb.padEnd(n, "0");
+    cmp = ca === cb ? 0 : (ca < cb ? -1 : 1);
+  }
+  return sa < 0 ? -cmp : cmp;
+}
+function decAdd(a, b) {
+  // Decimal addition under the default context: precision 28, half even.
+  var exp = Math.min(a.exp, b.exp);
+  var va = a.coeff * (10n ** BigInt(a.exp - exp));
+  var vb = b.coeff * (10n ** BigInt(b.exp - exp));
+  var sum = (a.neg ? -va : va) + (b.neg ? -vb : vb);
+  var neg = sum < 0n;
+  var coeff = neg ? -sum : sum;
+  var digits = coeff.toString();
+  if (digits.length > 28) {
+    var drop = digits.length - 28;
+    var kept = BigInt(digits.slice(0, 28));
+    var dropped = digits.slice(28);
+    var half = "5" + "0".repeat(drop - 1);
+    if (dropped > half || (dropped === half && kept % 2n === 1n)) kept += 1n;
+    coeff = kept;
+    exp += drop;
+    if (coeff.toString().length > 28) { coeff = coeff / 10n; exp += 1; }
+  }
+  return { neg: neg, coeff: coeff, exp: exp };
+}
+function moneyStr(d) {
+  // format(d.quantize(Decimal("0.01")), "f"), half even, precision 28.
+  var coeff = d.coeff;
+  var shift = d.exp + 2;
+  if (shift >= 0) {
+    coeff = coeff * (10n ** BigInt(shift));
+  } else {
+    var drop = -shift;
+    var digits = coeff.toString().length;
+    if (drop > digits) {
+      coeff = 0n;
+    } else {
+      var divisor = 10n ** BigInt(drop);
+      var q = coeff / divisor;
+      var r = coeff % divisor;
+      var half = divisor / 2n;
+      if (r > half || (r === half && q % 2n === 1n)) q += 1n;
+      coeff = q;
+    }
+  }
+  var s = coeff.toString();
+  if (s.length > 28) throw new Error("InvalidOperation: quantize result exceeds context precision");
+  while (s.length < 3) s = "0" + s;
+  return (d.neg ? "-" : "") + s.slice(0, s.length - 2) + "." + s.slice(s.length - 2);
+}
+var VERSION = "1.0.0";
+var MAX_TITLE = 140;
+var MAX_TAGS = 13;
+var MAX_TAG_LEN = 20;
+var MAX_IMAGES = 10;
+var FIELD_HEADERS = [
+  ["title", ["title"]],
+  ["description", ["description"]],
+  ["price", ["price"]],
+  ["currency", ["currency_code", "currency code", "currency"]],
+  ["quantity", ["quantity"]],
+  ["tags", ["tags"]],
+  ["materials", ["materials"]],
+  ["sku", ["sku"]],
+  ["listing_id", ["listing_id", "listing id"]]
+];
+var REQUIRED_FIELDS = ["title", "price", "tags"];
+var STOPWORDS = { the: 1, a: 1, an: 1, and: 1, or: 1, for: 1, with: 1, of: 1,
+  to: 1, in: 1, on: 1, by: 1, is: 1, it: 1, this: 1, that: 1 };
+var DEC_ZERO = { neg: false, coeff: 0n, exp: 0 };
+function parseMoney(raw) {
+  var text = pyStrip(raw || "");
+  if (text === "") return { price: null, err: null };
+  for (const ch of text) {
+    if (digitValue(ch) === null && ".,-+ ".indexOf(ch) < 0) {
+      return { price: null, err: "currency_symbol" };
+    }
+  }
+  if (text.indexOf(",") >= 0 && text.indexOf(".") >= 0) {
+    return { price: null, err: "thousands_separator" };
+  }
+  if (text.indexOf(",") >= 0) return { price: null, err: "comma_decimal" };
+  var value = parseDecimal(text);
+  if (value === null) return { price: null, err: "not_a_number" };
+  return { price: value, err: null };
+}
+function splitList(raw) {
+  return String(raw || "").split(",").map(pyStrip).filter(function (p) { return p !== ""; });
+}
+function wordList(text) {
+  return String(text || "").toLowerCase().match(/[a-z0-9]+/g) || [];
+}
+function normalizeText(text) { return wordList(text).join(" "); }
+function counterOf(items) {
+  var counts = new Map();
+  items.forEach(function (item) { counts.set(item, (counts.get(item) || 0) + 1); });
+  return counts;
+}
+function auditRows(rows, opts) {
+  var findings = [];
+  function add(sev, code, row, listing, message, fix) {
+    findings.push({ severity: sev, code: code, row: row, listing: listing,
+                    message: message, fix: fix });
+  }
+  var titles = new Map(), skus = new Map(), descriptions = new Map(),
+      tagSets = new Map(), listingIds = new Map();
+  function note(map, key, row) {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(row);
+  }
+  rows.forEach(function (r) {
+    var row = r._row;
+    var title = pyStrip(r.title || "");
+    var label = title ? truncCp(title, 48) : "(row " + row + ")";
+    if (pyStrip(r.listing_id || "")) note(listingIds, pyStrip(r.listing_id), row);
+
+    // Title.
+    if (!title) {
+      add("error", "missing_title", row, label,
+        "Listing has no title",
+        "Every active listing needs a title; re-download the file if this row is truncated.");
+    } else {
+      note(titles, normalizeText(title), row);
+      if (cpLen(title) > MAX_TITLE) {
+        add("error", "title_too_long", row, label,
+          "Title is " + cpLen(title) + " characters; Etsy allows " + MAX_TITLE +
+            ", the rest never existed in search",
+          "Cut the title to " + MAX_TITLE + " characters, keywords first.");
+      }
+      if (BigInt(cpLen(title)) < opts.minTitle) {
+        add("warning", "title_too_short", row, label,
+          "Title is only " + cpLen(title) + " characters (under " + opts.minTitle +
+            "); most of the " + MAX_TITLE + " character budget is unused",
+          "Add the words buyers search with: material, size, occasion, recipient.");
+      }
+      var words = wordList(title);
+      var content = words.filter(function (w) { return !STOPWORDS[w]; });
+      var repeated = [];
+      counterOf(content).forEach(function (c, w) { if (c >= 3) repeated.push(w); });
+      if (repeated.length) {
+        add("warning", "title_keyword_stuffing", row, label,
+          "Title repeats " + repeated.sort(cmpPyStr).join(", ") +
+            " three or more times; Etsy search does not reward repetition",
+          "Keep each keyword once and spend the space on new search phrases.");
+      }
+      var letters = Array.from(title).filter(function (c) { return /\p{L}/u.test(c); });
+      var upper = letters.filter(function (c) { return /[\p{Lu}\p{Lt}]/u.test(c); }).length;
+      if (letters.length && upper / letters.length > 0.8 && cpLen(title) > 12) {
+        add("warning", "title_all_caps", row, label,
+          "Title is mostly capital letters, which reads as shouting in search results",
+          "Use normal sentence or title case.");
+      }
+      if (title.indexOf("  ") >= 0 || title !== (r.title || "")) {
+        add("warning", "title_whitespace", row, label,
+          "Title has doubled or edge spaces that collapse on import to another platform",
+          "Trim and single-space the title.");
+      }
+      var separators = title.split("|").length - 1 + title.split("-").length - 1;
+      if (separators >= 5) {
+        add("warning", "title_separator_heavy", row, label,
+          "Title uses " + separators + " separators; heavy separator chains read as keyword stuffing",
+          "Keep at most two or three natural separators.");
+      }
+    }
+
+    // Description.
+    var desc = pyStrip(r.description || "");
+    if (!desc) {
+      add("error", "missing_description", row, label,
+        "Listing has no description",
+        "Write what it is, sizes, materials, shipping and returns; buyers decide here.");
+    } else {
+      note(descriptions, normalizeText(desc), row);
+      if (BigInt(cpLen(desc)) < opts.minDescription) {
+        add("warning", "description_too_short", row, label,
+          "Description is " + cpLen(desc) + " characters (under " + opts.minDescription + ")",
+          "Add sizing, materials, care, shipping time and returns in plain lines.");
+      }
+      var lowered = desc.toLowerCase();
+      if (lowered.indexOf("ship") < 0 && lowered.indexOf("deliver") < 0) {
+        add("warning", "description_no_shipping", row, label,
+          "Description never mentions shipping or delivery time",
+          "State processing and shipping times; this is the top pre-purchase question.");
+      }
+    }
+
+    // Price and currency.
+    var money = parseMoney(r.price);
+    var priceRaw = pyStrip(r.price || "");
+    if (money.err) {
+      add("error", "invalid_price", row, label,
+        "Price " + pyRepr(priceRaw) + " is not a plain number (" +
+          money.err.replace(/_/g, " ") + ")",
+        "Write prices as plain decimals like 24.99.");
+    } else if (money.price === null) {
+      add("error", "missing_price", row, label,
+        "Listing has no price", "Set a price.");
+    } else if (decCmp(money.price, DEC_ZERO) <= 0) {
+      add("error", "nonpositive_price", row, label,
+        "Price is " + moneyStr(money.price) +
+          "; a live listing cannot be free or negative",
+        "Set a real price or deactivate the listing.");
+    } else if (-money.price.exp > 2) {
+      add("warning", "price_too_many_decimals", row, label,
+        "Price " + priceRaw + " has more than two decimal places",
+        "Round to cents so fee maths stays exact.");
+    }
+    var currency = pyStrip(r.currency || "");
+    if (currency && !/^[A-Z]{3}$/.test(currency)) {
+      add("error", "invalid_currency", row, label,
+        "Currency " + pyRepr(currency) + " is not a three letter code",
+        "Use an ISO code like USD, EUR or GBP.");
+    }
+    if (!currency) {
+      add("warning", "missing_currency", row, label,
+        "Listing has no currency code",
+        "Set CURRENCY_CODE so prices are never summed across currencies.");
+    }
+
+    // Quantity.
+    var qtyRaw = pyStrip(r.quantity || "");
+    if (qtyRaw) {
+      var qtyNorm = normalizeDigitsWs(qtyRaw);
+      if (!/^-?\d+$/.test(qtyNorm)) {
+        add("error", "invalid_quantity", row, label,
+          "Quantity " + pyRepr(qtyRaw) + " is not a whole number",
+          "Quantities are whole units; check for a spreadsheet decimal like 4.00.");
+      } else {
+        var qty = BigInt(qtyNorm);
+        if (qty < 0n) {
+          add("error", "negative_quantity", row, label,
+            "Quantity is " + qty.toString(), "Fix the stock count.");
+        } else if (qty === 0n) {
+          add("warning", "zero_quantity_active", row, label,
+            "Quantity is 0 in the active listings download; the listing is sold out but still taking renewal fees",
+            "Restock, deactivate, or switch to made to order.");
+        } else if (qty <= opts.lowStock) {
+          add("warning", "low_stock", row, label,
+            "Quantity is " + qty.toString() + " (low stock limit " + opts.lowStock +
+              "); one sale renews the listing and may sell it out",
+            "Restock or raise the quantity if more can be made.");
+        }
+      }
+    }
+
+    // Tags: 13 slots, 20 characters each.
+    var tags = splitList(r.tags);
+    if (tags.length > MAX_TAGS) {
+      add("error", "too_many_tags", row, label,
+        "Listing has " + tags.length + " tags; Etsy keeps " + MAX_TAGS +
+          " and drops the rest",
+        "Keep the " + MAX_TAGS + " strongest search phrases.");
+    }
+    tags.filter(function (t) { return cpLen(t) > MAX_TAG_LEN; }).forEach(function (tag) {
+      add("error", "tag_too_long", row, label,
+        "Tag " + pyRepr(tag) + " is " + cpLen(tag) +
+          " characters; Etsy refuses tags over " + MAX_TAG_LEN,
+        "Shorten the tag to " + MAX_TAG_LEN + " characters or split it into two tags.");
+    });
+    var loweredTags = tags.map(function (t) { return t.toLowerCase(); });
+    var dupes = [];
+    counterOf(loweredTags).forEach(function (c, t) { if (c > 1) dupes.push(t); });
+    if (dupes.length) {
+      add("error", "duplicate_tags", row, label,
+        "Duplicate tag(s) waste slots: " + dupes.sort(cmpPyStr).join(", "),
+        "Replace each duplicate with a new search phrase.");
+    }
+    if (BigInt(tags.length) < opts.minTags) {
+      add("warning", "unused_tag_slots", row, label,
+        "Only " + tags.length + " of " + MAX_TAGS + " tag slots are used; " +
+          (MAX_TAGS - tags.length) + " search phrases are given away",
+        "Fill every slot with a distinct buyer phrase.");
+    }
+    var repeatedWordTags = tags.filter(function (tag) {
+      var ws = wordList(tag);
+      return ws.length !== new Set(ws).size;
+    });
+    if (repeatedWordTags.length) {
+      add("warning", "tag_repeated_word", row, label,
+        "Tag(s) repeat a word inside one tag: " + repeatedWordTags.join(", "),
+        "Spend those characters on a different word.");
+    }
+    var singleWord = tags.filter(function (t) {
+      return pyStrip(t).split(PY_SPLIT_RE).length === 1;
+    });
+    if (tags.length && singleWord.length === tags.length && tags.length >= 5) {
+      add("warning", "tags_all_single_word", row, label,
+        "All " + tags.length + " tags are single words; buyers search in phrases",
+        "Turn tags into two or three word phrases.");
+    }
+    if (tags.length) {
+      note(tagSets, JSON.stringify(loweredTags.slice().sort(cmpPyStr)), row);
+    }
+    var titleWords = new Set(wordList(title).filter(function (w) { return !STOPWORDS[w]; }));
+    var tagWords = new Set();
+    tags.forEach(function (tag) {
+      wordList(tag).forEach(function (w) { tagWords.add(w); });
+    });
+    if (titleWords.size && tagWords.size &&
+        Array.from(titleWords).every(function (w) { return tagWords.has(w); })) {
+      add("warning", "title_words_all_in_tags", row, label,
+        "Every title keyword is already in the tags; the two budgets buy the same phrases twice",
+        "Use title or tags for new phrases, not repeats.");
+    }
+
+    // Materials and SKU.
+    var materials = splitList(r.materials);
+    if (!materials.length) {
+      add("warning", "missing_materials", row, label,
+        "Listing lists no materials",
+        "Materials help buyers and Etsy's filters; add them.");
+    } else {
+      var dupM = [];
+      counterOf(materials.map(function (m) { return m.toLowerCase(); }))
+        .forEach(function (c, m) { if (c > 1) dupM.push(m); });
+      if (dupM.length) {
+        add("warning", "duplicate_materials", row, label,
+          "Duplicate material(s): " + dupM.sort(cmpPyStr).join(", "),
+          "List each material once.");
+      }
+    }
+    var sku = pyStrip(r.sku || "");
+    if (!sku) {
+      add("warning", "missing_sku", row, label,
+        "Listing has no SKU; stock and migration matching then depend on the title",
+        "Give every listing a short stable SKU.");
+    } else {
+      note(skus, sku, row);
+      if (/^\d+(\.\d+)?[eE][+-]?\d+$/.test(normalizeDigitsWs(sku))) {
+        add("error", "scientific_notation_sku", row, label,
+          "SKU " + pyRepr(sku) +
+            " looks like a number a spreadsheet rewrote in scientific notation",
+          "Restore the original SKU as text.");
+      }
+    }
+
+    // Images.
+    var images = (r._images || []).map(pyStrip).filter(function (u) { return u !== ""; });
+    if (!images.length) {
+      add("error", "no_images", row, label,
+        "Listing has no image URLs in the download",
+        "Add photos; a listing without a photo cannot sell.");
+    } else {
+      if (BigInt(images.length) < opts.minImages) {
+        add("warning", "few_images", row, label,
+          "Listing has " + images.length + " image(s); Etsy allows " + MAX_IMAGES +
+            " and buyers compare angles and scale",
+          "Add detail, scale and in-use photos.");
+      }
+      images.forEach(function (url) {
+        if (!/^https?:\/\//.test(url)) {
+          add("error", "invalid_image_url", row, label,
+            "Image value " + pyRepr(truncCp(url, 60)) + " is not a URL",
+            "Use the full image URL from the download.");
+        } else if (url.indexOf("http://") === 0) {
+          add("warning", "image_not_https", row, label,
+            "Image URL is http, not https: " + truncCp(url, 60),
+            "Use the https URL so browsers do not block the photo.");
+        }
+      });
+      if (images.length !== new Set(images).size) {
+        add("warning", "duplicate_images", row, label,
+          "The same image URL appears more than once",
+          "Replace duplicates with different photos.");
+      }
+    }
+  });
+
+  // Cross-listing checks.
+  titles.forEach(function (rows_, norm) {
+    if (norm && rows_.length > 1) {
+      add("error", "duplicate_title", rows_[0], truncCp(norm, 48),
+        "Title is used by " + rows_.length + " listings (rows " +
+          rows_.join(", ") + "); they compete with each other in search",
+        "Differentiate titles by size, colour or recipient.");
+    }
+  });
+  skus.forEach(function (rows_, sku) {
+    if (rows_.length > 1) {
+      add("error", "duplicate_sku", rows_[0], sku,
+        "SKU " + pyRepr(sku) + " is used by " + rows_.length +
+          " listings (rows " + rows_.join(", ") + ")",
+        "Give each listing its own SKU.");
+    }
+  });
+  listingIds.forEach(function (rows_, lid) {
+    if (rows_.length > 1) {
+      add("error", "duplicate_listing_id", rows_[0], lid,
+        "Listing ID " + pyRepr(lid) + " appears " + rows_.length +
+          " times (rows " + rows_.join(", ") + "); the download is duplicated",
+        "Re-download the file.");
+    }
+  });
+  descriptions.forEach(function (rows_, norm) {
+    if (norm && rows_.length > 1) {
+      add("warning", "duplicate_description", rows_[0], truncCp(norm, 48),
+        "The same description is used by " + rows_.length +
+          " listings (rows " + rows_.join(", ") + ")",
+        "Tailor each description to the item; identical copy confuses buyers and search.");
+    }
+  });
+  tagSets.forEach(function (rows_, key) {
+    var tagSet = JSON.parse(key);
+    if (BigInt(rows_.length) >= opts.copyTagMin && tagSet.length) {
+      add("warning", "copy_pasted_tag_set", rows_[0],
+        rows_.length + " listings",
+        rows_.length + " listings share the identical tag set (rows " +
+          rows_.slice(0, 8).join(", ") +
+          "); copy-pasted tags cannot match different items",
+        "Write tags per listing from its own buyer phrases.");
+    }
+  });
+  return findings;
+}
+function summarize(rows, findings) {
+  var errors = findings.filter(function (f) { return f.severity === "error"; });
+  var warnings = findings.filter(function (f) { return f.severity === "warning"; });
+  var currencyTotals = new Map(), currencyCounts = new Map();
+  var prices = [], tagCounts = [], imageCounts = [];
+  rows.forEach(function (r) {
+    var money = parseMoney(r.price);
+    var cur = pyStrip(r.currency || "") || "(none)";
+    if (money.price !== null && !money.err && decCmp(money.price, DEC_ZERO) > 0) {
+      currencyTotals.set(cur, decAdd(currencyTotals.get(cur) ||
+        { neg: false, coeff: 0n, exp: 0 }, money.price));
+      currencyCounts.set(cur, (currencyCounts.get(cur) || 0) + 1);
+      prices.push(money.price);
+    }
+    tagCounts.push(splitList(r.tags).length);
+    imageCounts.push((r._images || []).filter(function (u) {
+      return pyStrip(u) !== "";
+    }).length);
+  });
+  var denom = Math.max(rows.length, 1);
+  var health = Math.max(0,
+    100 - Math.floor((100 * errors.length + 20 * warnings.length) / denom));
+  var byCode = counterOf(findings.map(function (f) { return f.code; }));
+  var mostCommon = Array.from(byCode.entries())
+    .sort(function (a, b) { return b[1] - a[1]; });
+  var currencySums = {}, currencyCountsObj = {};
+  Array.from(currencyTotals.keys()).sort(cmpPyStr).forEach(function (cur) {
+    currencySums[cur] = moneyStr(currencyTotals.get(cur));
+  });
+  Array.from(currencyCounts.keys()).sort(cmpPyStr).forEach(function (cur) {
+    currencyCountsObj[cur] = currencyCounts.get(cur);
+  });
+  var findingsByCode = {};
+  mostCommon.forEach(function (pair) { findingsByCode[pair[0]] = pair[1]; });
+  var priceMin = null, priceMax = null;
+  prices.forEach(function (p) {
+    if (priceMin === null || decCmp(p, priceMin) < 0) priceMin = p;
+    if (priceMax === null || decCmp(p, priceMax) > 0) priceMax = p;
+  });
+  return {
+    listings: rows.length, errors: errors.length,
+    warnings: warnings.length, health_score: health,
+    currency_price_sums: currencySums,
+    currency_counts: currencyCountsObj,
+    price_min: priceMin ? moneyStr(priceMin) : null,
+    price_max: priceMax ? moneyStr(priceMax) : null,
+    tag_slots_used: tagCounts.reduce(function (a, b) { return a + b; }, 0),
+    tag_slots_total: MAX_TAGS * rows.length,
+    listings_full_tags: tagCounts.filter(function (c) { return c >= MAX_TAGS; }).length,
+    images_total: imageCounts.reduce(function (a, b) { return a + b; }, 0),
+    listings_no_images: imageCounts.filter(function (c) { return c === 0; }).length,
+    findings_by_code: findingsByCode
+  };
+}
+function renderText(summary, findings, opts) {
+  var lines = ["etsy-listing-doctor " + VERSION,
+    "Listings: " + summary.listings,
+    "Health score: " + summary.health_score + "/100",
+    "Errors: " + summary.errors + "  Warnings: " + summary.warnings,
+    "Tag slots used: " + summary.tag_slots_used + " of " + summary.tag_slots_total +
+      " (" + summary.listings_full_tags + " listings use all " + MAX_TAGS + ")",
+    "Images: " + summary.images_total + " total, " +
+      summary.listings_no_images + " listings with none"];
+  if (summary.price_min !== null) {
+    lines.push("Prices: " + summary.price_min + " to " + summary.price_max +
+      " (per currency sums below, never summed across)");
+    Object.keys(summary.currency_price_sums).forEach(function (cur) {
+      lines.push("  " + padRightCp(cur, 8) + " " +
+        padLeftCp(summary.currency_price_sums[cur], 12) +
+        "  (" + summary.currency_counts[cur] + " listings)");
+    });
+  }
+  if (findings.length) {
+    lines.push("");
+    lines.push("Top fixes:");
+    Object.keys(summary.findings_by_code).slice(0, 5).forEach(function (code) {
+      lines.push("  " + code + " x" + summary.findings_by_code[code]);
+    });
+    lines.push("");
+    lines.push("Findings:");
+    var grouped = new Map();
+    findings.forEach(function (f) {
+      var key = f.severity + "\0" + f.code;
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(f);
+    });
+    var groups = Array.from(grouped.values()).sort(function (a, b) {
+      var sa = a[0].severity === "error" ? 0 : 1;
+      var sb = b[0].severity === "error" ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      if (a.length !== b.length) return b.length - a.length;
+      return cmpPyStr(a[0].code, b[0].code);
+    });
+    groups.forEach(function (group) {
+      lines.push("[" + group[0].severity.toUpperCase() + "] " +
+        group[0].code + " x" + group.length);
+      var shown = opts.verbose ? group : group.slice(0, opts.maxExamples);
+      shown.forEach(function (f) {
+        lines.push("  row " + f.row + " " + f.listing + ": " + f.message);
+        lines.push("    fix: " + f.fix);
+      });
+      if (group.length > shown.length) {
+        lines.push("  ... and " + (group.length - shown.length) +
+          " more (use --verbose)");
+      }
+    });
+  } else {
+    lines.push("");
+    lines.push("No findings. This shop export is clean.");
+  }
+  return lines.join("\n") + "\n";
+}
+function csvField(value) {
+  var s = String(value);
+  if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+function renderCsv(findings) {
+  var lines = [["severity", "code", "row", "listing", "message", "fix"].join(",")];
+  findings.forEach(function (f) {
+    lines.push([f.severity, f.code, f.row, f.listing, f.message, f.fix]
+      .map(csvField).join(","));
+  });
+  return lines.join("\r\n") + "\r\n";
+}
+function loadRows(text) {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  if (text.indexOf("\0") >= 0) throw new Error("line contains NUL");
+  var parsed = parseCsvRows(text, ",");
+  parsed.forEach(function (cells) {
+    cells.forEach(function (cell) {
+      if (cpLen(cell) > 131072) throw new Error("field larger than field limit (131072)");
+    });
+  });
+  if (!parsed.length) throw new Error("file is empty");
+  var header = parsed[0].map(pyStrip);
+  var lower = header.map(function (h) { return h.toLowerCase(); });
+  var colFor = {};
+  FIELD_HEADERS.forEach(function (pair) {
+    for (var i = 0; i < pair[1].length; i++) {
+      var idx = lower.indexOf(pair[1][i]);
+      if (idx >= 0) { colFor[pair[0]] = idx; break; }
+    }
+  });
+  var missing = REQUIRED_FIELDS.filter(function (f) { return !(f in colFor); });
+  if (missing.length) {
+    throw new Error("missing required column(s): " + missing.join(", ") +
+      ". This does not look like an Etsy listings download (TITLE, PRICE, TAGS).");
+  }
+  var imageCols = [];
+  lower.forEach(function (h, i) {
+    if (h === "image" || /^image\d+$/.test(normalizeDigitsWs(h))) imageCols.push(i);
+  });
+  var rows = [];
+  for (var idx = 1; idx < parsed.length; idx++) {
+    var cells = parsed[idx];
+    if (!cells.some(function (c) { return pyStrip(c) !== ""; })) continue;
+    var record = { _row: idx + 1, _images: [] };
+    Object.keys(colFor).forEach(function (field) {
+      var col = colFor[field];
+      record[field] = col < cells.length ? cells[col] : "";
+    });
+    imageCols.forEach(function (col) {
+      if (col < cells.length) record._images.push(cells[col]);
+    });
+    rows.push(record);
+  }
+  return rows;
+}
+function parseIntOption(options, key, flag, fallback) {
+  var value = options[key];
+  if (value === undefined || value === null || String(value) === "") return fallback;
+  var t = normalizeDigitsWs(String(value)).replace(/^ +| +$/g, "");
+  if (!/^[+-]?\d(_?\d)*$/.test(t)) {
+    throw new Error("argument " + flag + ": invalid int value: " +
+      pyRepr(String(value)));
+  }
+  return BigInt(t.replace(/_/g, ""));
+}
+window.runTool = function (inputText, options) {
+  options = options || {};
+  try {
+    var copyTagMin = parseIntOption(options, "copyTagMin", "--copy-tag-min", 3n);
+    if (copyTagMin < 2n) copyTagMin = 2n;
+    var maxExamplesBig = parseIntOption(options, "maxExamples", "--max-examples", 3n);
+    if (maxExamplesBig < 0n) maxExamplesBig = 0n;
+    var opts = {
+      minTags: parseIntOption(options, "minTags", "--min-tags", 13n),
+      minImages: parseIntOption(options, "minImages", "--min-images", 3n),
+      minTitle: parseIntOption(options, "minTitle", "--min-title", 40n),
+      minDescription: parseIntOption(options, "minDescription", "--min-description", 200n),
+      lowStock: parseIntOption(options, "lowStock", "--low-stock", 1n),
+      copyTagMin: copyTagMin,
+      verbose: !!options.verbose,
+      maxExamples: maxExamplesBig > 1000000n ? 1000000 : Number(maxExamplesBig)
+    };
+    var rows = loadRows(inputText === undefined || inputText === null
+      ? "" : String(inputText));
+    var findings = auditRows(rows, opts);
+    var summary = summarize(rows, findings);
+    var format = options.format || (options.json ? "json" : "text");
+    if (format === "json") {
+      return pyJson({ tool: "etsy-listing-doctor", version: VERSION,
+        summary: summary, findings: findings }, 0) + "\n";
+    }
+    if (format === "csv") return renderCsv(findings);
+    return renderText(summary, findings, opts);
+  } catch (e) {
+    return "ERROR: " + e.message + "\n";
+  }
+};
+</script>
+<script>
+var SAMPLE = "TITLE,DESCRIPTION,PRICE,CURRENCY_CODE,QUANTITY,TAGS,MATERIALS,SKU,IMAGE1,IMAGE2,IMAGE3,IMAGE4\nBlue Stoneware Mug Handmade Ceramic Coffee Cup Gift for Her,\"Handmade stoneware mug glazed in deep blue, holds 350 ml. Each piece is thrown, trimmed and fired in our small studio, so slight variation is part of the charm. Dishwasher and microwave safe. We ship within 3 business days with tracking, delivery usually 2 to 5 days. Returns accepted within 30 days if the mug arrives damaged, just message us with a photo.\",24.99,USD,12,\"mug gift,mug handmade,mug for her,mug for him,kitchen gift idea,housewarming gift,ceramic tableware,studio pottery,small batch made,birthday gift idea,coffee lover gift,tea lover gift,artisan homeware\",\"stoneware,glaze\",MUG-BLU,https://img.example.com/mug-1.jpg,https://img.example.com/mug-2.jpg,https://img.example.com/mug-3.jpg,https://img.example.com/mug-4.jpg\nMug,Nice mug.,\"9,99\",US,0,\"mug,mug,MUG,ceramic mug for coffee lovers who love big mugs\",,,http://img.example.com/only.jpg,,,\nBlue Stoneware Mug Handmade Ceramic Coffee Cup Gift for Her,\"Handmade stoneware mug glazed in deep blue, holds 350 ml. Each piece is thrown, trimmed and fired in our small studio, so slight variation is part of the charm. Dishwasher and microwave safe. We ship within 3 business days with tracking, delivery usually 2 to 5 days. Returns accepted within 30 days if the mug arrives damaged, just message us with a photo.\",24.99,USD,1,\"mug gift,mug handmade,mug for her,mug for him,kitchen gift idea,housewarming gift,ceramic tableware,studio pottery,small batch made,birthday gift idea,coffee lover gift,tea lover gift,artisan homeware\",\"stoneware,stoneware\",MUG-BLU,https://img.example.com/mug2-1.jpg,https://img.example.com/mug2-2.jpg,,\nHANDMADE CANDLE CANDLE CANDLE SOY WAX GIFT,Soy candle in amber glass. Burns 40 hours. Soy candle in amber glass. Burns 40 hours. ,0,EUR,2.00,\"candle,soy,wax,gift,home,cozy\",soy wax,7.89E+12,,,,\nLinen Tote Bag Reusable Shopping Bag with Inside Pocket for Market Days,\"Handmade stoneware tote bag glazed in deep blue, holds 350 ml. Each piece is thrown, trimmed and fired in our small studio, so slight variation is part of the charm. Dishwasher and microwave safe. We ship within 3 business days with tracking, delivery usually 2 to 5 days. Returns accepted within 30 days if the tote bag arrives damaged, just message us with a photo.\",32.50,USD,20,\"tote gift,tote handmade,tote for her,tote for him,kitchen gift idea,housewarming gift,ceramic tableware,studio pottery,small batch made,birthday gift idea,coffee lover gift,tea lover gift,artisan homeware\",\"linen,thread\",TOTE-1,https://img.example.com/tote-1.jpg,https://img.example.com/tote-2.jpg,https://img.example.com/tote-3.jpg,\n";
+var inputEl = document.getElementById("input");
+var outEl = document.getElementById("out");
+var formatEl = document.getElementById("opt-format");
+var minTagsEl = document.getElementById("opt-min-tags");
+var minImagesEl = document.getElementById("opt-min-images");
+var minTitleEl = document.getElementById("opt-min-title");
+var minDescriptionEl = document.getElementById("opt-min-description");
+var lowStockEl = document.getElementById("opt-low-stock");
+var copyTagMinEl = document.getElementById("opt-copy-tag-min");
+var maxEl = document.getElementById("opt-max");
+var verboseEl = document.getElementById("opt-verbose");
+var lastReport = "";
+document.getElementById("file").addEventListener("change", function (ev) {
+  var f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  var reader = new FileReader();
+  reader.onload = function () { inputEl.value = String(reader.result || ""); };
+  reader.readAsText(f);
+});
+function runNow() {
+  var options = {
+    format: formatEl.value,
+    minTags: minTagsEl.value,
+    minImages: minImagesEl.value,
+    minTitle: minTitleEl.value,
+    minDescription: minDescriptionEl.value,
+    lowStock: lowStockEl.value,
+    copyTagMin: copyTagMinEl.value,
+    maxExamples: maxEl.value,
+    verbose: verboseEl.checked
+  };
+  try {
+    lastReport = window.runTool(inputEl.value, options);
+    outEl.textContent = lastReport;
+  } catch (e) {
+    lastReport = "ERROR: " + e.message + "\n";
+    outEl.textContent = lastReport;
+  }
+}
+function loadSample() {
+  inputEl.value = SAMPLE;
+  formatEl.value = "text";
+  minTagsEl.value = "13";
+  minImagesEl.value = "3";
+  minTitleEl.value = "40";
+  minDescriptionEl.value = "200";
+  lowStockEl.value = "1";
+  copyTagMinEl.value = "3";
+  maxEl.value = "3";
+  verboseEl.checked = false;
+}
+document.getElementById("sample").addEventListener("click", function () {
+  loadSample();
+  runNow();
+});
+document.getElementById("run").addEventListener("click", runNow);
+document.getElementById("download").addEventListener("click", function () {
+  var text = lastReport || outEl.textContent;
+  var blob = new Blob([text], { type: "text/plain" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = formatEl.value === "json" ? "etsy-listing-report.json" :
+    (formatEl.value === "csv" ? "etsy-listing-report.csv" : "etsy-listing-report.txt");
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+loadSample();
+runNow();
+</script>
+</body>
+</html>
