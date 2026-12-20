@@ -439,6 +439,95 @@ def summarize(rows, findings):
     }
 
 
+def match_key(row):
+    """Listings match by SKU when present, else by normalised title."""
+    sku = (row.get("sku") or "").strip()
+    if sku:
+        return ("sku", sku)
+    return ("title", normalize(row.get("title") or ""))
+
+
+def diff_rows(old_rows, new_rows):
+    """Match new rows against old rows by SKU when present, else by
+    normalised title, and report listings added, removed and
+    changed in price, quantity, title or tags."""
+    old_index = defaultdict(list)
+    for old in old_rows:
+        old_index[match_key(old)].append(old)
+    added = []
+    changed = []
+    unchanged = 0
+    for new in new_rows:
+        candidates = old_index.get(match_key(new), [])
+        match = candidates.pop(0) if candidates else None
+        title = (new.get("title") or "").strip()
+        sku = (new.get("sku") or "").strip()
+        label = sku or title[:48] or "(row %d)" % new["_row"]
+        if match is None:
+            added.append({"listing": label, "title": title,
+                          "sku": sku, "row": new["_row"]})
+            continue
+        changes = []
+        old_price, old_perr = parse_money(match.get("price"))
+        new_price, new_perr = parse_money(new.get("price"))
+        if old_price != new_price or bool(old_perr) != bool(new_perr):
+            changes.append({
+                "field": "price",
+                "old": (match.get("price") or "").strip(),
+                "new": (new.get("price") or "").strip()})
+        old_qty = (match.get("quantity") or "").strip()
+        new_qty = (new.get("quantity") or "").strip()
+        if old_qty != new_qty:
+            changes.append({"field": "quantity",
+                            "old": old_qty, "new": new_qty})
+        old_title = (match.get("title") or "").strip()
+        if normalize(old_title) != normalize(title):
+            changes.append({"field": "title",
+                            "old": old_title, "new": title})
+        old_tags = sorted(t.lower() for t in split_list(match.get("tags")))
+        new_tags = sorted(t.lower() for t in split_list(new.get("tags")))
+        if old_tags != new_tags:
+            changes.append({"field": "tags",
+                            "old": ", ".join(split_list(match.get("tags"))),
+                            "new": ", ".join(split_list(new.get("tags")))})
+        if changes:
+            changed.append({"listing": label, "title": title,
+                            "sku": sku, "row": new["_row"],
+                            "changes": changes})
+        else:
+            unchanged += 1
+    removed = []
+    for candidates in old_index.values():
+        for old in candidates:
+            title = (old.get("title") or "").strip()
+            sku = (old.get("sku") or "").strip()
+            removed.append({"listing": sku or title[:48] or
+                            "(row %d)" % old["_row"],
+                            "title": title, "sku": sku,
+                            "row": old["_row"]})
+    return {"added": added, "removed": removed, "changed": changed,
+            "counts": {"added": len(added), "removed": len(removed),
+                       "changed": len(changed), "unchanged": unchanged}}
+
+
+def render_diff_text(diff, old_path):
+    lines = ["", "Diff vs %s:" % old_path,
+             "  Added: %d  Removed: %d  Changed: %d  Unchanged: %d"
+             % (diff["counts"]["added"], diff["counts"]["removed"],
+                diff["counts"]["changed"], diff["counts"]["unchanged"])]
+    for entry in diff["added"]:
+        lines.append("  + added: %s" % entry["listing"])
+    for entry in diff["removed"]:
+        lines.append("  - removed: %s" % entry["listing"])
+    for entry in diff["changed"]:
+        lines.append("  ~ changed: %s" % entry["listing"])
+        for change in entry["changes"]:
+            lines.append("      %s: %s -> %s"
+                         % (change["field"], change["old"] or "(empty)",
+                            change["new"] or "(empty)"))
+    return lines
+
+
 def render_text(summary, findings, opts):
     lines = ["etsy-listing-doctor %s" % VERSION,
              "Listings: %d" % summary["listings"],
@@ -569,6 +658,10 @@ def build_parser():
     p.add_argument("--copy-tag-min", type=int, default=3,
                    help="identical tag sets on this many listings "
                         "warn (default 3)")
+    p.add_argument("--diff", metavar="OLD_CSV",
+                   help="compare against an older listings download "
+                        "and report listings added, removed and "
+                        "changed in price, quantity, title or tags")
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--max-examples", type=int, default=3)
     p.add_argument("--out", help="write the report to this file")
@@ -595,16 +688,28 @@ def main(argv=None):
             "max_examples": max(args.max_examples, 0)}
     findings = audit(rows, opts)
     summary = summarize(rows, findings)
+    diff = None
+    if args.diff:
+        try:
+            old_rows, _ = load_rows(args.diff)
+        except UsageError as exc:
+            print("error: --diff: %s" % exc, file=sys.stderr)
+            return 2
+        diff = diff_rows(old_rows, rows)
+        diff["old_file"] = args.diff
     if fmt == "json":
-        report = json.dumps(
-            {"tool": "etsy-listing-doctor", "version": VERSION,
-             "summary": summary,
-             "findings": [f.as_dict() for f in findings]},
-            indent=2) + "\n"
+        payload = {"tool": "etsy-listing-doctor", "version": VERSION,
+                   "summary": summary,
+                   "findings": [f.as_dict() for f in findings]}
+        if diff is not None:
+            payload["diff"] = diff
+        report = json.dumps(payload, indent=2) + "\n"
     elif fmt == "csv":
         report = render_csv(findings)
     else:
         report = render_text(summary, findings, opts)
+        if diff is not None:
+            report += "\n".join(render_diff_text(diff, args.diff)) + "\n"
     if args.out:
         try:
             with open(args.out, "w", encoding="utf-8") as fh:
