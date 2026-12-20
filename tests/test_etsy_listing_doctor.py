@@ -339,6 +339,62 @@ class TestCrossListing(unittest.TestCase):
         self.assertEqual(codes, [])
 
 
+class TestTopTags(unittest.TestCase):
+    def test_tag_on_four_of_five_listings_counts_four(self):
+        rows = [{"tags": tags} for tags in [
+            "Shared Tag,alpha", "shared tag,beta", "SHARED TAG,gamma",
+            "Shared Tag,delta", "other tag,epsilon"]]
+        top = eld.compute_top_tags(rows)
+        self.assertEqual(top[0], {"tag": "shared tag", "count": 4})
+
+    def test_tags_compare_case_insensitively(self):
+        rows = [{"tags": tags} for tags in
+                ["Mug Gift", "mug gift", "MUG GIFT"]]
+        self.assertEqual(eld.compute_top_tags(rows),
+                         [{"tag": "mug gift", "count": 3}])
+
+    def test_repeated_tag_in_one_listing_counts_once(self):
+        rows = [{"tags": "mug gift,Mug Gift,other tag"}]
+        by_tag = {e["tag"]: e["count"]
+                  for e in eld.compute_top_tags(rows)}
+        self.assertEqual(by_tag["mug gift"], 1)
+
+    def test_tie_order_is_alphabetical(self):
+        rows = [{"tags": tags} for tags in [
+            "banana tag,shared tag", "apple tag,shared tag",
+            "banana tag", "apple tag"]]
+        top = eld.compute_top_tags(rows)
+        self.assertEqual([e["tag"] for e in top],
+                         ["apple tag", "banana tag", "shared tag"])
+        self.assertEqual([e["count"] for e in top], [2, 2, 2])
+
+    def test_top_tags_ranked_by_count_descending(self):
+        rows = [{"tags": tags} for tags in [
+            "rare tag,common tag", "common tag", "lonely tag"]]
+        top = eld.compute_top_tags(rows)
+        self.assertEqual(top[0], {"tag": "common tag", "count": 2})
+
+    def test_top_tags_limit_and_empty(self):
+        rows = [{"tags": "a tag,b tag,c tag"}]
+        self.assertEqual(len(eld.compute_top_tags(rows, limit=2)), 2)
+        self.assertEqual(eld.compute_top_tags([]), [])
+        self.assertEqual(eld.compute_top_tags([{"tags": ""}]), [])
+
+    def test_summary_includes_top_tags(self):
+        records = [{"_row": i + 2, "_images": [], "price": "1.00",
+                    "currency": "USD", "tags": tags}
+                   for i, tags in enumerate(
+                       ["Shared Tag", "shared tag", "SHARED TAG",
+                        "Shared Tag", "other tag"])]
+        summary = eld.summarize(records, [])
+        self.assertEqual(summary["top_tags"][0],
+                         {"tag": "shared tag", "count": 4})
+
+    def test_existing_findings_unchanged(self):
+        self.assertEqual(one(), [])
+        self.assertEqual(one(SKU=""), ["missing_sku"])
+
+
 class TestCli(unittest.TestCase):
     def run_cli(self, rows, extra=None, cols=None):
         cols = cols or COLS
@@ -356,6 +412,20 @@ class TestCli(unittest.TestCase):
             return code, out.getvalue()
         finally:
             os.unlink(path)
+
+    def shared_tag_rows(self):
+        variants = ["Shared Tag", "shared tag", "SHARED TAG", "Shared Tag"]
+        rows = []
+        for i in range(5):
+            shared = variants[i] if i < 4 else "Solo Tag"
+            tags = [shared] + ["tag%02d%02d word%02d" % (i, j, j)
+                               for j in range(12)]
+            rows.append(dict(
+                BASE, SKU="SKU-%d" % i,
+                TITLE="Handmade Ceramic Item Number %d Gift Piece" % i,
+                DESCRIPTION=DESC + " Variant %d." % i,
+                TAGS=",".join(tags)))
+        return rows
 
     def test_clean_exit_zero(self):
         code, text = self.run_cli([BASE])
@@ -385,6 +455,22 @@ class TestCli(unittest.TestCase):
         self.assertEqual(data["summary"]["listings"], 1)
         self.assertEqual(data["summary"]["tag_slots_used"], 13)
         self.assertEqual(data["findings"], [])
+
+    def test_top_tags_json(self):
+        code, text = self.run_cli(self.shared_tag_rows(), ["--json"])
+        data = json.loads(text)
+        self.assertEqual(data["summary"]["top_tags"][0],
+                         {"tag": "shared tag", "count": 4})
+        self.assertEqual(data["top_tags"], data["summary"]["top_tags"])
+        self.assertEqual(data["findings"], [])
+
+    def test_top_tags_text(self):
+        code, text = self.run_cli(self.shared_tag_rows())
+        self.assertIn("Top tags:", text)
+        shared_line = [line for line in text.splitlines()
+                       if "shared tag" in line][0]
+        self.assertIn("4", shared_line)
+        self.assertIn("4 listings", shared_line)
 
     def test_csv_format(self):
         code, text = self.run_cli([dict(BASE, PRICE="0")],

@@ -24,6 +24,7 @@ MAX_TITLE = 140
 MAX_TAGS = 13
 MAX_TAG_LEN = 20
 MAX_IMAGES = 10
+TOP_TAGS_LIMIT = 10
 
 FIELD_HEADERS = {
     "title": ["title"],
@@ -401,6 +402,22 @@ def audit(rows, opts):
     return findings
 
 
+def compute_top_tags(rows, limit=TOP_TAGS_LIMIT):
+    """Rank tags by the number of listings carrying each one.
+
+    Tags compare case-insensitively and a tag repeated inside one
+    listing still counts once for that listing. Ties break
+    alphabetically so the order is deterministic.
+    """
+    counts = Counter()
+    for r in rows:
+        for tag in {t.lower() for t in split_list(r.get("tags"))}:
+            counts[tag] += 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return [{"tag": tag, "count": count}
+            for tag, count in ranked[:limit]]
+
+
 def summarize(rows, findings):
     errors = [f for f in findings if f.severity == "error"]
     warnings = [f for f in findings if f.severity == "warning"]
@@ -435,6 +452,7 @@ def summarize(rows, findings):
         "listings_full_tags": sum(1 for c in tag_counts if c >= MAX_TAGS),
         "images_total": sum(image_counts),
         "listings_no_images": sum(1 for c in image_counts if c == 0),
+        "top_tags": compute_top_tags(rows),
         "findings_by_code": dict(by_code.most_common()),
     }
 
@@ -457,6 +475,13 @@ def render_text(summary, findings, opts):
         for cur, total in summary["currency_price_sums"].items():
             lines.append("  %-8s %12s  (%d listings)"
                          % (cur, total, summary["currency_counts"][cur]))
+    if summary.get("top_tags"):
+        lines.append("")
+        lines.append("Top tags:")
+        for entry in summary["top_tags"]:
+            lines.append("  %-20s %d listing%s"
+                         % (entry["tag"], entry["count"],
+                            "" if entry["count"] == 1 else "s"))
     if findings:
         lines.append("")
         lines.append("Top fixes:")
@@ -598,7 +623,7 @@ def main(argv=None):
     if fmt == "json":
         report = json.dumps(
             {"tool": "etsy-listing-doctor", "version": VERSION,
-             "summary": summary,
+             "summary": summary, "top_tags": summary["top_tags"],
              "findings": [f.as_dict() for f in findings]},
             indent=2) + "\n"
     elif fmt == "csv":
