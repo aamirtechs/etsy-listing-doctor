@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* Report: shop-wide top tags. The text report lists
+  the ten tags carried by the most listings and the
+  JSON report gains a `top_tags` list in the summary
+  (and at the top level). Tags compare
+  case-insensitively, a tag repeated inside one
+  listing counts once for that listing, and ties
+  break alphabetically. Findings are unchanged.
+
 ## 1.0.0 - 2026-12-12
 
 Initial release.

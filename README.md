@@ -134,8 +134,12 @@ shop, image totals, price range and per-currency
 price sums (never summed across currencies), a
 health score (100 minus (100 times errors plus 20
 times warnings) divided by listings, floored at 0),
-the top five fix codes, and findings grouped by code
-with row number, listing label, message and fix hint.
+the top ten tags by number of listings carrying
+each one, the top five fix codes, and findings
+grouped by code with row number, listing label,
+message and fix hint. JSON gains the same ranking
+as a `top_tags` list of `{"tag": ..., "count": ...}`
+entries in the summary and at the top level.
 
 ## Example
 
@@ -158,6 +162,18 @@ Tag slots used: 49 of 65 (3 listings use all 13)
 Images: 10 total, 1 listings with none
 Prices: 24.99 to 32.50 (per currency sums below, never summed across)
   USD             82.48  (3 listings)
+
+Top tags:
+  artisan homeware     3 listings
+  birthday gift idea   3 listings
+  ceramic tableware    3 listings
+  coffee lover gift    3 listings
+  housewarming gift    3 listings
+  kitchen gift idea    3 listings
+  small batch made     3 listings
+  studio pottery       3 listings
+  tea lover gift       3 listings
+  mug for her          2 listings
 
 Top fixes:
   description_too_short x2
@@ -285,6 +301,11 @@ used, exit 0, including under `--strict`.
 * Copy-pasted tag sets warn at 3 or more listings by
   default; two similar listings sharing tags can be
   deliberate, a whole shop cannot.
+* Top tags rank by listings carrying each tag, not
+  total occurrences: tags compare case-insensitively
+  and a tag repeated inside one listing counts once.
+  Ties break alphabetically and the report shows
+  the top ten.
 * Quantity 0 warns rather than errors: the download
   covers active listings, so zero means sold out but
   still renewing, which is a money leak, not bad data.
@@ -299,12 +320,14 @@ used, exit 0, including under `--strict`.
 python3 -m unittest discover -s tests -v
 ```
 
-79 tests, standard library only, covering money
+89 tests, standard library only, covering money
 parsing, title and description rules, tag boundaries
-(13 tags, 20 and 21 character tags), price and
-quantity rules, materials, SKU and image checks,
-cross-listing duplicates, and the CLI exit codes,
-JSON, CSV, lowercase headers and `--out` paths.
+(13 tags, 20 and 21 character tags), shop-wide top
+tags (counting, case-insensitive compare and tie
+order), price and quantity rules, materials, SKU
+and image checks, cross-listing duplicates, and the
+CLI exit codes, JSON, CSV, lowercase headers and
+`--out` paths.
 
 ## License
 
