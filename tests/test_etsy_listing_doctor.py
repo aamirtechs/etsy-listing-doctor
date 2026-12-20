@@ -448,6 +448,85 @@ class TestCli(unittest.TestCase):
         data = json.loads(text)
         self.assertGreaterEqual(data["summary"]["health_score"], 0)
 
+    def test_renewal_fee_two_sold_out_listings(self):
+        rows = [dict(BASE, QUANTITY="0"),
+                dict(BASE, QUANTITY="0", SKU="MUG-RED",
+                     TITLE="Red Stoneware Mug Handmade Ceramic Cup Gift",
+                     DESCRIPTION=DESC.replace("blue", "red"))]
+        code, text = self.run_cli(rows, ["--renewal-fee", "0.20"])
+        self.assertIn("Renewal cost: 0.40 USD", text)
+        self.assertIn("2 flagged listings at 0.20 each", text)
+
+    def test_renewal_fee_duplicate_title_counts_each_listing(self):
+        rows = [dict(BASE), dict(BASE, SKU="MUG-RED")]
+        code, text = self.run_cli(rows, ["--renewal-fee", "0.20"])
+        self.assertIn("Renewal cost: 0.40 USD", text)
+        self.assertIn("2 flagged listings at 0.20 each", text)
+
+    def test_renewal_fee_both_codes_counted_once(self):
+        rows = [dict(BASE, QUANTITY="0"),
+                dict(BASE, QUANTITY="0", SKU="MUG-RED")]
+        code, text = self.run_cli(rows, ["--renewal-fee", "0.20"])
+        self.assertIn("Renewal cost: 0.40 USD", text)
+
+    def test_renewal_fee_unflagged_adds_nothing(self):
+        code, text = self.run_cli([BASE], ["--renewal-fee", "0.20"])
+        self.assertEqual(code, 0)
+        self.assertIn("Renewal cost: 0.00", text)
+        self.assertIn("0 flagged listings", text)
+
+    def test_renewal_fee_off_by_default_text(self):
+        code, text = self.run_cli([dict(BASE, QUANTITY="0")])
+        self.assertNotIn("Renewal cost", text)
+
+    def test_renewal_fee_off_by_default_json(self):
+        code, text = self.run_cli([dict(BASE, QUANTITY="0")], ["--json"])
+        summary = json.loads(text)["summary"]
+        self.assertNotIn("renewal_fee", summary)
+        self.assertNotIn("renewal_cost_by_currency", summary)
+
+    def test_renewal_fee_json_summary(self):
+        rows = [dict(BASE, QUANTITY="0"),
+                dict(BASE, QUANTITY="0", SKU="MUG-RED",
+                     TITLE="Red Stoneware Mug Handmade Ceramic Cup Gift",
+                     DESCRIPTION=DESC.replace("blue", "red"))]
+        code, text = self.run_cli(rows, ["--json",
+                                         "--renewal-fee", "0.20"])
+        summary = json.loads(text)["summary"]
+        self.assertEqual(summary["renewal_fee"], "0.20")
+        self.assertEqual(summary["renewal_flagged_listings"], 2)
+        self.assertEqual(summary["renewal_cost_by_currency"],
+                         {"USD": "0.40"})
+        self.assertEqual(summary["renewal_counts_by_currency"],
+                         {"USD": 2})
+
+    def test_renewal_fee_mixed_currencies_not_summed(self):
+        rows = [dict(BASE, QUANTITY="0"),
+                dict(BASE, QUANTITY="0", SKU="MUG-EUR",
+                     CURRENCY_CODE="EUR",
+                     TITLE="Red Stoneware Mug Handmade Ceramic Cup Gift",
+                     DESCRIPTION=DESC.replace("blue", "red"))]
+        code, text = self.run_cli(rows, ["--json",
+                                         "--renewal-fee", "0.20"])
+        summary = json.loads(text)["summary"]
+        self.assertEqual(summary["renewal_flagged_listings"], 2)
+        self.assertEqual(summary["renewal_cost_by_currency"],
+                         {"EUR": "0.20", "USD": "0.20"})
+
+    def test_renewal_fee_arg_validation(self):
+        self.assertEqual(eld.renewal_fee_arg("0.20"), Decimal("0.20"))
+        self.assertEqual(eld.renewal_fee_arg("0"), Decimal("0"))
+        for bad in ("abc", "-1", "NaN", "Infinity"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(eld.argparse.ArgumentTypeError):
+                    eld.renewal_fee_arg(bad)
+
+    def test_renewal_fee_invalid_cli_exit_two(self):
+        with redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as caught:
+            self.run_cli([BASE], ["--renewal-fee=abc"])
+        self.assertEqual(caught.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
