@@ -449,5 +449,144 @@ class TestCli(unittest.TestCase):
         self.assertGreaterEqual(data["summary"]["health_score"], 0)
 
 
+def write_csv(rows, cols=None):
+    cols = cols or COLS
+    fh = tempfile.NamedTemporaryFile(
+        "w", suffix=".csv", delete=False, newline="")
+    writer = csv.DictWriter(fh, fieldnames=cols)
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({c: row.get(c, "") for c in cols})
+    fh.close()
+    return fh.name
+
+
+class TestDiff(unittest.TestCase):
+    def make_row(self, sku, title, price="24.99", qty="12", tags=None):
+        row = dict(BASE)
+        row.update({"SKU": sku, "TITLE": title, "PRICE": price,
+                    "QUANTITY": qty, "TAGS": tags or TAGS13})
+        return row
+
+    def to_records(self, rows):
+        path = write_csv(rows)
+        try:
+            records, _ = eld.load_rows(path)
+        finally:
+            os.unlink(path)
+        return records
+
+    def diff(self, old_rows, new_rows):
+        return eld.diff_rows(self.to_records(old_rows),
+                             self.to_records(new_rows))
+
+    def test_added_and_removed(self):
+        old = [self.make_row("SKU-1", "Alpha Mug Handmade Ceramic Gift")]
+        new = [self.make_row("SKU-2", "Beta Mug Handmade Ceramic Gift")]
+        diff = self.diff(old, new)
+        self.assertEqual(diff["counts"]["added"], 1)
+        self.assertEqual(diff["counts"]["removed"], 1)
+        self.assertEqual(diff["added"][0]["sku"], "SKU-2")
+        self.assertEqual(diff["removed"][0]["sku"], "SKU-1")
+
+    def test_price_change_matched_by_sku(self):
+        old = [self.make_row("SKU-1", "Alpha Mug Handmade Ceramic Gift")]
+        new = [self.make_row("SKU-1", "Alpha Mug Handmade Ceramic Gift",
+                             price="29.99")]
+        diff = self.diff(old, new)
+        self.assertEqual(diff["counts"]["changed"], 1)
+        change = diff["changed"][0]["changes"][0]
+        self.assertEqual(change["field"], "price")
+        self.assertEqual(change["old"], "24.99")
+        self.assertEqual(change["new"], "29.99")
+
+    def test_quantity_title_tags_changes(self):
+        old = [self.make_row("SKU-1", "Alpha Mug Handmade Ceramic Gift")]
+        new = [self.make_row("SKU-1", "Beta Mug Handmade Ceramic Gift",
+                             qty="3", tags=TAGS13 + ",extra tag")]
+        diff = self.diff(old, new)
+        fields = sorted(c["field"] for c in diff["changed"][0]["changes"])
+        self.assertEqual(fields, ["quantity", "tags", "title"])
+
+    def test_title_fallback_without_sku(self):
+        old = [self.make_row("", "Alpha Mug Handmade Ceramic Gift")]
+        new = [self.make_row("", "alpha mug handmade ceramic gift",
+                             price="30.00")]
+        diff = self.diff(old, new)
+        self.assertEqual(diff["counts"]["changed"], 1)
+        self.assertEqual(diff["counts"]["added"], 0)
+        self.assertEqual(diff["counts"]["removed"], 0)
+
+    def test_unchanged_listing(self):
+        old = [self.make_row("SKU-1", "Alpha Mug Handmade Ceramic Gift")]
+        new = [self.make_row("SKU-1", "Alpha Mug Handmade Ceramic Gift")]
+        diff = self.diff(old, new)
+        self.assertEqual(diff["counts"]["unchanged"], 1)
+        self.assertEqual(diff["counts"]["changed"], 0)
+
+    def test_sku_match_preferred_over_title(self):
+        # Same title but different SKU is not a match for the SKU row.
+        old = [self.make_row("SKU-1", "Alpha Mug Handmade Ceramic Gift")]
+        new = [self.make_row("SKU-2", "Alpha Mug Handmade Ceramic Gift")]
+        diff = self.diff(old, new)
+        self.assertEqual(diff["counts"]["added"], 1)
+        self.assertEqual(diff["counts"]["removed"], 1)
+
+
+class TestDiffCli(unittest.TestCase):
+    def run_cli(self, new_rows, old_rows, extra):
+        new_path = write_csv(new_rows)
+        old_path = write_csv(old_rows)
+        try:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = eld.main([new_path, "--diff", old_path] + extra)
+            return code, out.getvalue()
+        finally:
+            os.unlink(new_path)
+            os.unlink(old_path)
+
+    def test_json_diff_block(self):
+        old = [dict(BASE)]
+        new = [dict(BASE, PRICE="29.99")]
+        code, text = self.run_cli(new, old, ["--json"])
+        data = json.loads(text)
+        self.assertIn("diff", data)
+        self.assertEqual(data["diff"]["counts"]["changed"], 1)
+        change = data["diff"]["changed"][0]["changes"][0]
+        self.assertEqual(change["field"], "price")
+        self.assertEqual(change["old"], "24.99")
+        self.assertEqual(change["new"], "29.99")
+
+    def test_text_diff_section(self):
+        old = [dict(BASE)]
+        new = [dict(BASE, PRICE="29.99")]
+        code, text = self.run_cli(new, old, [])
+        self.assertIn("Diff vs", text)
+        self.assertIn("price: 24.99 -> 29.99", text)
+
+    def test_no_diff_flag_json_unchanged(self):
+        path = write_csv([BASE])
+        try:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                eld.main([path, "--json"])
+            data = json.loads(out.getvalue())
+            self.assertNotIn("diff", data)
+            self.assertEqual(sorted(data.keys()),
+                             ["findings", "summary", "tool", "version"])
+        finally:
+            os.unlink(path)
+
+    def test_missing_diff_file_exit_two(self):
+        path = write_csv([BASE])
+        try:
+            with redirect_stderr(io.StringIO()):
+                code = eld.main([path, "--diff", "/nonexistent/old.csv"])
+            self.assertEqual(code, 2)
+        finally:
+            os.unlink(path)
+
+
 if __name__ == "__main__":
     unittest.main()
