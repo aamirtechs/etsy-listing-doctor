@@ -15,6 +15,14 @@
   `renewal_flagged_listings`,
   `renewal_cost_by_currency` and
   `renewal_counts_by_currency` to the summary.
+* `--diff OLD.csv` compares the audit file against an
+  older listings download. Listings match by SKU when
+  present, else by normalised title; the report lists
+  listings added, removed, and changed in price,
+  quantity, title or tags with old and new values.
+  Text output gains a diff section, JSON a `diff`
+  block; running without `--diff` is unchanged and
+  the diff never affects the exit code.
 
 ## 1.0.0 - 2026-12-12
 

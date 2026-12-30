@@ -58,7 +58,17 @@ python3 etsy_listing_doctor.py EtsyListingsDownload.csv --json
 
 # Per-cycle renewal cost of sold-out and duplicate listings
 python3 etsy_listing_doctor.py EtsyListingsDownload.csv --renewal-fee 0.20
+
+# Compare two monthly backups into a change log
+python3 etsy_listing_doctor.py EtsyListingsDownload.csv --diff EtsyListingsDownload-old.csv
 ```
+
+`--diff` matches listings by SKU when present, else by
+normalised title, and reports listings added, removed,
+and changed in price, quantity, title or tags. Text
+output gains a diff section, JSON a `diff` block with
+per-field old and new values; the diff never changes
+the exit code or the audit findings.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -78,6 +88,7 @@ python3 etsy_listing_doctor.py EtsyListingsDownload.csv --renewal-fee 0.20
 | `--verbose` | off | Show every finding, not just examples |
 | `--max-examples N` | `3` | Example findings per check code in text mode |
 | `--out FILE` | stdout | Write the report to a file |
+| `--diff OLD.csv` | off | Compare against an older download: listings added, removed, and changed in price, quantity, title or tags |
 
 Exit codes: 0 clean at the fail level, 1 findings at
 or above the fail level, 2 file or usage error
@@ -314,7 +325,7 @@ used, exit 0, including under `--strict`.
 python3 -m unittest discover -s tests -v
 ```
 
-89 tests, standard library only, covering money
+99 tests, standard library only, covering money
 parsing, title and description rules, tag boundaries
 (13 tags, 20 and 21 character tags), price and
 quantity rules, materials, SKU and image checks,
