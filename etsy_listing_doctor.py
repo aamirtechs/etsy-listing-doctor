@@ -401,7 +401,47 @@ def audit(rows, opts):
     return findings
 
 
-def summarize(rows, findings):
+def renewal_flagged_rows(rows, findings):
+    """Rows flagged for renewal cost: sold-out or duplicate-title listings.
+
+    A duplicate_title finding names only the first row of its group, so
+    expand flagged groups back to every listing in them. A listing
+    flagged by both codes is returned once: it renews once per cycle.
+    """
+    flagged = {f.row for f in findings
+               if f.code == "zero_quantity_active"}
+    first_rows = {f.row for f in findings if f.code == "duplicate_title"}
+    if first_rows:
+        titles = defaultdict(list)
+        for r in rows:
+            title = (r.get("title") or "").strip()
+            norm = normalize(title) if title else ""
+            if norm:
+                titles[norm].append(r["_row"])
+        for group in titles.values():
+            if len(group) > 1 and group[0] in first_rows:
+                flagged.update(group)
+    return flagged
+
+
+def renewal_costs(rows, findings, fee):
+    """Per-currency renewal totals for flagged listings (never summed
+    across currencies, matching the price sums). Returns (flagged rows,
+    {currency: total}, {currency: count})."""
+    by_row = {r["_row"]: r for r in rows}
+    flagged = {row_num for row_num in renewal_flagged_rows(rows, findings)
+               if row_num in by_row}
+    by_currency = {}
+    counts = {}
+    for row_num in sorted(flagged):
+        record = by_row[row_num]
+        cur = (record.get("currency") or "").strip() or "(none)"
+        by_currency[cur] = by_currency.get(cur, Decimal("0")) + fee
+        counts[cur] = counts.get(cur, 0) + 1
+    return flagged, by_currency, counts
+
+
+def summarize(rows, findings, renewal_fee=None):
     errors = [f for f in findings if f.severity == "error"]
     warnings = [f for f in findings if f.severity == "warning"]
     currency_totals = defaultdict(lambda: Decimal("0"))
@@ -422,7 +462,7 @@ def summarize(rows, findings):
     denom = max(len(rows), 1)
     health = max(0, 100 - (100 * len(errors) + 20 * len(warnings)) // denom)
     by_code = Counter(f.code for f in findings)
-    return {
+    summary = {
         "listings": len(rows), "errors": len(errors),
         "warnings": len(warnings), "health_score": health,
         "currency_price_sums": {k: money_str(v) for k, v in
@@ -437,6 +477,16 @@ def summarize(rows, findings):
         "listings_no_images": sum(1 for c in image_counts if c == 0),
         "findings_by_code": dict(by_code.most_common()),
     }
+    if renewal_fee is not None:
+        flagged, costs, counts = renewal_costs(rows, findings,
+                                                renewal_fee)
+        summary["renewal_fee"] = money_str(renewal_fee)
+        summary["renewal_flagged_listings"] = len(flagged)
+        summary["renewal_cost_by_currency"] = {
+            k: money_str(v) for k, v in sorted(costs.items())}
+        summary["renewal_counts_by_currency"] = {
+            k: counts[k] for k in sorted(counts)}
+    return summary
 
 
 def render_text(summary, findings, opts):
@@ -457,6 +507,19 @@ def render_text(summary, findings, opts):
         for cur, total in summary["currency_price_sums"].items():
             lines.append("  %-8s %12s  (%d listings)"
                          % (cur, total, summary["currency_counts"][cur]))
+    if "renewal_fee" in summary:
+        if summary["renewal_cost_by_currency"]:
+            parts = []
+            for cur, total in summary["renewal_cost_by_currency"].items():
+                count = summary["renewal_counts_by_currency"][cur]
+                noun = "listing" if count == 1 else "listings"
+                parts.append("%s %s (%d flagged %s at %s each)"
+                             % (total, cur, count, noun,
+                                summary["renewal_fee"]))
+            lines.append("Renewal cost: %s" % "; ".join(parts))
+        else:
+            lines.append("Renewal cost: 0.00 (0 flagged listings "
+                         "at %s each)" % summary["renewal_fee"])
     if findings:
         lines.append("")
         lines.append("Top fixes:")
@@ -538,6 +601,18 @@ def load_rows(path):
     return rows, header
 
 
+def renewal_fee_arg(text):
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError(
+            "renewal fee must be a plain amount like 0.20")
+    if not value.is_finite() or value < 0:
+        raise argparse.ArgumentTypeError(
+            "renewal fee must be a plain amount like 0.20")
+    return value
+
+
 def build_parser():
     p = argparse.ArgumentParser(
         prog="etsy-listing-doctor",
@@ -569,6 +644,12 @@ def build_parser():
     p.add_argument("--copy-tag-min", type=int, default=3,
                    help="identical tag sets on this many listings "
                         "warn (default 3)")
+    p.add_argument("--renewal-fee", type=renewal_fee_arg, default=None,
+                   metavar="AMOUNT",
+                   help="per-listing renewal fee in the listing "
+                        "currency; report the per-cycle renewal cost "
+                        "of zero_quantity_active and duplicate_title "
+                        "listings (default: off)")
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--max-examples", type=int, default=3)
     p.add_argument("--out", help="write the report to this file")
@@ -594,7 +675,7 @@ def main(argv=None):
             "verbose": args.verbose,
             "max_examples": max(args.max_examples, 0)}
     findings = audit(rows, opts)
-    summary = summarize(rows, findings)
+    summary = summarize(rows, findings, renewal_fee=args.renewal_fee)
     if fmt == "json":
         report = json.dumps(
             {"tool": "etsy-listing-doctor", "version": VERSION,

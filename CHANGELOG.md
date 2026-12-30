@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+* `--renewal-fee AMOUNT` (off by default): reports the
+  per-cycle renewal cost of listings flagged
+  `zero_quantity_active` or `duplicate_title`, each
+  listing counted once even if flagged by both. The
+  fee is a plain user-supplied amount in the listing
+  currency (never hard-coded) and totals are per
+  currency, never summed across. Without the flag
+  the output is unchanged. Text reports a line such
+  as `Renewal cost: 0.40 USD (2 flagged listings at
+  0.20 each)`; JSON adds `renewal_fee`,
+  `renewal_flagged_listings`,
+  `renewal_cost_by_currency` and
+  `renewal_counts_by_currency` to the summary.
+
 ## 1.0.0 - 2026-12-12
 
 Initial release.

@@ -55,6 +55,9 @@ python3 etsy_listing_doctor.py EtsyListingsDownload.csv --min-tags 10 --min-imag
 # Machine-readable findings for a fixing spreadsheet
 python3 etsy_listing_doctor.py EtsyListingsDownload.csv --format csv --out findings.csv
 python3 etsy_listing_doctor.py EtsyListingsDownload.csv --json
+
+# Per-cycle renewal cost of sold-out and duplicate listings
+python3 etsy_listing_doctor.py EtsyListingsDownload.csv --renewal-fee 0.20
 ```
 
 | Flag | Default | Meaning |
@@ -71,6 +74,7 @@ python3 etsy_listing_doctor.py EtsyListingsDownload.csv --json
 | `--min-description N` | `200` | Warn on descriptions shorter than this |
 | `--low-stock N` | `1` | Warn at or below this quantity |
 | `--copy-tag-min N` | `3` | Identical tag sets on this many listings warn |
+| `--renewal-fee AMOUNT` | off | Per-listing renewal fee in the listing currency; report the per-cycle cost of `zero_quantity_active` and `duplicate_title` listings |
 | `--verbose` | off | Show every finding, not just examples |
 | `--max-examples N` | `3` | Example findings per check code in text mode |
 | `--out FILE` | stdout | Write the report to a file |
@@ -136,6 +140,13 @@ health score (100 minus (100 times errors plus 20
 times warnings) divided by listings, floored at 0),
 the top five fix codes, and findings grouped by code
 with row number, listing label, message and fix hint.
+With `--renewal-fee AMOUNT` it also prints the
+per-cycle renewal cost of the listings flagged
+`zero_quantity_active` or `duplicate_title`, counted
+once per listing and totalled per currency. The fee
+is a plain user-supplied amount in the listing
+currency; it is never hard-coded, and without the
+flag the output is unchanged.
 
 ## Example
 
@@ -289,9 +300,13 @@ used, exit 0, including under `--strict`.
   covers active listings, so zero means sold out but
   still renewing, which is a money leak, not bad data.
 * Prices are summed per currency for a shop overview
-  and never across currencies. There is no fee or
-  profit maths; that needs cost data the download
-  does not carry.
+  and never across currencies. Renewal costs follow
+  the same rule: `--renewal-fee` takes a plain
+  user-supplied amount in the listing currency (the
+  fee changes over time, so it is never hard-coded),
+  each flagged listing counts once per cycle even if
+  it is both sold out and a duplicate title, and
+  totals stay per currency.
 
 ## Development
 
@@ -299,12 +314,13 @@ used, exit 0, including under `--strict`.
 python3 -m unittest discover -s tests -v
 ```
 
-79 tests, standard library only, covering money
+89 tests, standard library only, covering money
 parsing, title and description rules, tag boundaries
 (13 tags, 20 and 21 character tags), price and
 quantity rules, materials, SKU and image checks,
-cross-listing duplicates, and the CLI exit codes,
-JSON, CSV, lowercase headers and `--out` paths.
+cross-listing duplicates, renewal fee maths and its
+off state, and the CLI exit codes, JSON, CSV,
+lowercase headers and `--out` paths.
 
 ## License
 
