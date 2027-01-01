@@ -24,6 +24,7 @@ MAX_TITLE = 140
 MAX_TAGS = 13
 MAX_TAG_LEN = 20
 MAX_IMAGES = 10
+TOP_TAGS_LIMIT = 10
 
 FIELD_HEADERS = {
     "title": ["title"],
@@ -441,6 +442,22 @@ def renewal_costs(rows, findings, fee):
     return flagged, by_currency, counts
 
 
+def compute_top_tags(rows, limit=TOP_TAGS_LIMIT):
+    """Rank tags by the number of listings carrying each one.
+
+    Tags compare case-insensitively and a tag repeated inside one
+    listing still counts once for that listing. Ties break
+    alphabetically so the order is deterministic.
+    """
+    counts = Counter()
+    for r in rows:
+        for tag in {t.lower() for t in split_list(r.get("tags"))}:
+            counts[tag] += 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return [{"tag": tag, "count": count}
+            for tag, count in ranked[:limit]]
+
+
 def summarize(rows, findings, renewal_fee=None):
     errors = [f for f in findings if f.severity == "error"]
     warnings = [f for f in findings if f.severity == "warning"]
@@ -475,6 +492,7 @@ def summarize(rows, findings, renewal_fee=None):
         "listings_full_tags": sum(1 for c in tag_counts if c >= MAX_TAGS),
         "images_total": sum(image_counts),
         "listings_no_images": sum(1 for c in image_counts if c == 0),
+        "top_tags": compute_top_tags(rows),
         "findings_by_code": dict(by_code.most_common()),
     }
     if renewal_fee is not None:
@@ -609,6 +627,13 @@ def render_text(summary, findings, opts):
         else:
             lines.append("Renewal cost: 0.00 (0 flagged listings "
                          "at %s each)" % summary["renewal_fee"])
+    if summary.get("top_tags"):
+        lines.append("")
+        lines.append("Top tags:")
+        for entry in summary["top_tags"]:
+            lines.append("  %-20s %d listing%s"
+                         % (entry["tag"], entry["count"],
+                            "" if entry["count"] == 1 else "s"))
     if findings:
         lines.append("")
         lines.append("Top fixes:")
@@ -780,7 +805,7 @@ def main(argv=None):
         diff["old_file"] = args.diff
     if fmt == "json":
         payload = {"tool": "etsy-listing-doctor", "version": VERSION,
-                   "summary": summary,
+                   "summary": summary, "top_tags": summary["top_tags"],
                    "findings": [f.as_dict() for f in findings]}
         if diff is not None:
             payload["diff"] = diff
